@@ -15,7 +15,11 @@ services:
       - key: NEXT_PUBLIC_BEELINE_DEVNET
         value: "false"
       - key: SWITCH_ENABLE_SESSIONS
-        value: "false"
+        value: "true"
+      - key: SWITCH_MODE
+        value: live
+      - key: SWITCH_API_KEY
+        sync: false
       - key: COINGECKO_API_KEY
         sync: false
       - key: COINGECKO_PLAN
