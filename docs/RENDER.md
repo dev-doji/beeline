@@ -9,7 +9,7 @@ Enter provider keys in Render's environment settings. Locally, keep them in the 
 ## Record the demo
 
 1. Open the Devnet app and paste the public Solana wallet address holding test SOL. Show the balance and the Devnet label.
-2. Open SOL and select **Set trigger**. Pick an above-price target slightly below the displayed reference price to make the test condition true immediately.
+2. Open SOL and select **Set trigger**. Enter an upside target slightly below the displayed reference price to make the condition true immediately. You can save a downside target at the same time.
 3. Show the alert feed after the next successful worker check. Say that the wallet balance comes from Devnet and the alert uses CoinGecko's SOL market reference. This walkthrough ends at the alert and uses no real funds.
 
 For the public links, verify the initial Render URLs first. Add `app.usebeeline.xyz` to the Mainnet service when it is ready for cutover. For Devnet, Cloudflare routes `demo.usebeeline.xyz/*` to the `beeline-demo` Worker, with a proxied CNAME to `beeline-devnet.onrender.com`. The [Worker source](../scripts/beeline-demo-proxy.mjs) forwards to Render without consuming an additional Render custom-domain slot. Cloudflare serves TLS on the demo hostname. Keep the existing root landing site online during cutover.

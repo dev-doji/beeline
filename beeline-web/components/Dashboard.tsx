@@ -13,11 +13,31 @@ import "./dashboard.css";
 
 type Wallet = ReturnType<ReturnType<typeof getWallets>["get"]>[number];
 type Accounts = Wallet["accounts"];
-import { priceForPositionTarget, type AlertMode, type Rule, type AlertEvent } from "@/lib/alert-rules";
+import { priceForPositionTarget, threshold, type Rule, type AlertEvent } from "@/lib/alert-rules";
 type AlertSettings = { rules: Rule[]; events: AlertEvent[]; push: boolean; pushKey: string; emailAvailable: boolean; email: string; online: boolean };
 type AssetData = Record<string, { symbol: string; price: string | null }>;
 type WalletPrices = Record<"SOL" | "USDC", number | null>;
 const nairaPrice = new Intl.NumberFormat("en-NG", { style: "currency", currency: "NGN" });
+
+type TargetUnit = "usd" | "percent";
+type TriggerEditor = {
+  id: string; price: string; upper: string; entry: string;
+  lowUnit: TargetUnit; highUnit: TargetUnit; sellLow: number; sellHigh: number;
+};
+
+function editTrigger(id: string, rule?: Rule): TriggerEditor {
+  const upperOnly = rule?.mode === "above" || rule?.mode === "rise";
+  return {
+    id,
+    price: upperOnly ? "" : rule?.value || "",
+    upper: upperOnly ? rule?.value || "" : rule?.upper || "",
+    entry: rule?.baseline || "",
+    lowUnit: rule?.mode === "drop" ? "percent" : "usd",
+    highUnit: rule?.mode === "rise" ? "percent" : "usd",
+    sellLow: rule?.sell_low ?? 100,
+    sellHigh: rule?.sell_high ?? 25,
+  };
+}
 
 type SwapAsset = Pick<Holding, "mint" | "label" | "decimals">;
 
@@ -203,7 +223,7 @@ function Holdings({ address, label, wallet, onCashOut, showWorkspace }: { addres
   const [sellReview, setSellReview] = useState<{ id: string; alert: AlertEvent; revision: number }>();
   const [selected, setSelected] = useState("");
   const [jump, setJump] = useState<{ id: string; section: "asset" | "exit" }>();
-  const [editor, setEditor] = useState<{ id: string; price: string; upper: string; entry: string; sellLow: number; sellHigh: number; mode: AlertMode } | null>(null);
+  const [editor, setEditor] = useState<TriggerEditor | null>(null);
   const [hidden, setHidden] = useState<string[]>([]);
   const [triggerError, setTriggerError] = useState("");
   const [notificationStatus, setNotificationStatus] = useState("");
@@ -348,10 +368,24 @@ function Holdings({ address, label, wallet, onCashOut, showWorkspace }: { addres
     event.preventDefault();
     const item = holdings.find(asset => asset.id === editor?.id);
     if (!editor || !item) return;
-    setSaving(true);
     setTriggerError("");
+    const baseline = editor.entry.trim() || assetData[item.mint]?.price || "";
+    const low = editor.price.trim();
+    const high = editor.upper.trim();
+    if (!low && !high) {
+      setTriggerError("Enter a downside target, an upside target, or both.");
+      return;
+    }
+    const lowerTarget = low ? threshold(editor.lowUnit === "percent" ? "drop" : "below", low, baseline) : "";
+    const upperTarget = high ? threshold(editor.highUnit === "percent" ? "rise" : "above", high, baseline) : "";
+    if (lowerTarget === null || upperTarget === null) {
+      setTriggerError("Check the target values. Percentage alerts need a valid starting price and a drop below 100%.");
+      return;
+    }
+    setSaving(true);
     try {
-      await alertAction({ action: "save", mint: item.mint, mode: editor.mode, value: editor.price, upper: editor.upper, entry: editor.entry, sellLow: editor.sellLow, sellHigh: editor.sellHigh, symbol: assetData[item.mint]?.symbol || item.label });
+      await alertAction({ action: "save", mint: item.mint, mode: "band", value: lowerTarget, upper: upperTarget,
+        sellLow: low ? editor.sellLow : 100, sellHigh: high ? editor.sellHigh : 25, symbol: assetData[item.mint]?.symbol || item.label });
       setEditor(null);
     } catch (error) { setTriggerError(message(error)); }
     finally { setSaving(false); }
@@ -502,7 +536,7 @@ function Holdings({ address, label, wallet, onCashOut, showWorkspace }: { addres
                       <div className="dash-row-actions">
                         <button type="button" className="dash-button dash-small dash-trigger-action" aria-expanded={editing}
                           aria-label={(rule ? "Edit trigger for " : "Set trigger for ") + symbol}
-                          disabled={saving} onClick={() => { setTriggerError(""); setEditor(editing ? null : { id: item.id, price: rule?.value || "", upper: rule?.upper || "", entry: rule?.baseline || "", sellLow: rule?.sell_low ?? 100, sellHigh: rule?.sell_high ?? 25, mode: rule?.mode || "band" }); }}>
+                          disabled={saving} onClick={() => { setTriggerError(""); setEditor(editing ? null : editTrigger(item.id, rule)); }}>
                           <BellRing size={14} aria-hidden /> {rule ? "Edit trigger" : "Set trigger"}
                         </button>
                         {rule && <button type="button" className="dash-button dash-small dash-remove-action"
@@ -515,47 +549,62 @@ function Holdings({ address, label, wallet, onCashOut, showWorkspace }: { addres
                   </tr>
                   {editing && editor && <tr className="dash-row-editor">
                     <td colSpan={4}>
-                      <form className="dash-form" onSubmit={saveEditedTrigger}>
-                        <label>Alert when
-                          <select value={editor.mode} onChange={event => { setTriggerError(""); setEditor({ ...editor, mode: event.target.value as AlertMode, price: "" }); }}>
-                            <option value="band">Price reaches either limit</option>
-                            <option value="below">Price is at or below</option>
-                            <option value="above">Price is at or above</option>
-                            <option value="drop">Price drops by</option>
-                            <option value="rise">Price rises by</option>
-                          </select>
-                        </label>
-                        <label>{editor.mode === "drop" || editor.mode === "rise" ? "Change (%)" : editor.mode === "band" ? "At or below (USD)" : symbol + " trigger price (USD)"}
-                          <input ref={triggerField} inputMode="decimal" placeholder={editor.mode === "band" ? "Optional" : "Enter a value"} required={editor.mode !== "band"}
-                            value={editor.price} onChange={event => { setTriggerError(""); setEditor({ ...editor, price: event.target.value }); }} />
-                        </label>
-                        {editor.mode === "band" && <label>At or above (USD)
-                          <input inputMode="decimal" placeholder="Optional" value={editor.upper}
-                            onChange={event => { setTriggerError(""); setEditor({ ...editor, upper: event.target.value }); }} />
+                      <form className="dash-trigger-editor" onSubmit={saveEditedTrigger}>
+                        <div>
+                          <h3>Price alerts for {symbol}</h3>
+                          <p>Enter either target or both. CoinGecko checks each saved target and alerts you when the price reaches it.</p>
+                          {data?.price && <p><strong>{formatUsd(data.price)}</strong> current CoinGecko price</p>}
+                        </div>
+                        <div className="dash-trigger-grid">
+                          {(["lower", "upper"] as const).map(side => {
+                            const lower = side === "lower";
+                            const field = lower ? "price" : "upper";
+                            const unitField = lower ? "lowUnit" : "highUnit";
+                            const sellField = lower ? "sellLow" : "sellHigh";
+                            const unit = editor[unitField];
+                            const target = editor[field].trim() && unit === "percent"
+                              ? threshold(lower ? "drop" : "rise", editor[field].trim(), editor.entry.trim() || data?.price || "") : null;
+                            return <fieldset key={side} className={"dash-target dash-target-" + side}>
+                              <legend>{lower ? "When price drops" : "When price rises"}</legend>
+                              <p>{lower ? "Get a heads-up when the price falls to your floor or lower." : "Get a heads-up when the price reaches your upside target or higher."}</p>
+                              <div className="dash-target-inputs">
+                                <label>Measure by
+                                  <select value={unit} onChange={event => {
+                                    setTriggerError("");
+                                    setEditor({ ...editor, [unitField]: event.target.value as TargetUnit, [field]: "" });
+                                  }}>
+                                    <option value="usd">Price in USD</option>
+                                    <option value="percent">{lower ? "Percentage drop" : "Percentage rise"}</option>
+                                  </select>
+                                </label>
+                                <label>{lower ? "Downside target" : "Upside target"} {unit === "usd" ? "(USD)" : "(%)"}
+                                  <input ref={lower ? triggerField : undefined} inputMode="decimal" placeholder="Optional" value={editor[field]}
+                                    onChange={event => { setTriggerError(""); setEditor({ ...editor, [field]: event.target.value }); }} />
+                                </label>
+                              </div>
+                              {target && <p>Alert at {formatUsd(target)}</p>}
+                              {!demo && editor[field].trim() && <label>Pre-fill this share for sale review (%)
+                                <input type="number" min={1} max={100} required value={editor[sellField] || ""}
+                                  onChange={event => setEditor({ ...editor, [sellField]: Number(event.target.value) })} />
+                              </label>}
+                            </fieldset>;
+                          })}
+                        </div>
+                        {(editor.lowUnit === "percent" || editor.highUnit === "percent") && <label className="dash-trigger-entry">Starting price (USD)
+                          <input inputMode="decimal" placeholder={data?.price ? data.price : "Enter your entry price"} value={editor.entry}
+                            onChange={event => { setTriggerError(""); setEditor({ ...editor, entry: event.target.value }); }} />
+                          <small>Leave blank to use the displayed CoinGecko price. Beeline saves fixed USD targets when you save.</small>
                         </label>}
-                        {(editor.mode === "drop" || editor.mode === "rise") && <label>Entry price (USD)
-                          <input inputMode="decimal" placeholder="Use current price" value={editor.entry}
-                            onChange={event => setEditor({ ...editor, entry: event.target.value })} />
-                        </label>}
-                        {(editor.mode === "below" || editor.mode === "drop" || (editor.mode === "band" && editor.price)) && <label>Review sale of (%) at lower target
-                          <input type="number" min={1} max={100} required value={editor.sellLow || ""}
-                            onChange={event => setEditor({ ...editor, sellLow: Number(event.target.value) })} />
-                        </label>}
-                        {(editor.mode === "above" || editor.mode === "rise" || (editor.mode === "band" && editor.upper)) && <label>Review sale of (%) at upper target
-                          <input type="number" min={1} max={100} required value={editor.sellHigh || ""}
-                            onChange={event => setEditor({ ...editor, sellHigh: Number(event.target.value) })} />
-                        </label>}
-                        <button className="dash-button dash-primary" disabled={saving}>{saving ? "Saving…" : "Save trigger"}</button>
-                        <button type="button" className="dash-button" onClick={() => setEditor(null)}>Cancel</button>
+                        {triggerError && <p className="dash-error" role="alert">{triggerError}</p>}
+                        <div className="dash-row-actions">
+                          <button className="dash-button dash-primary" disabled={saving}>{saving ? "Saving…" : "Save price alerts"}</button>
+                          <button type="button" className="dash-button" onClick={() => setEditor(null)}>Cancel</button>
+                        </div>
                       </form>
-                      {editor.mode === "band" && <NairaTargets key={item.id} onApply={(price, upper) => {
+                      {editor.lowUnit === "usd" && editor.highUnit === "usd" && <NairaTargets key={item.id} onApply={(price, upper) => {
                         setTriggerError("");
                         setEditor({ ...editor, price, upper });
                       }} />}
-                      {triggerError && <p className="dash-error" role="alert">{triggerError}</p>}
-                      <div className="dash-trigger-note">
-                        {["drop", "rise"].includes(editor.mode) && <p>Leave the entry price blank to use the latest CoinGecko price.</p>}
-                      </div>
                     </td>
                   </tr>}
                 </Fragment>;

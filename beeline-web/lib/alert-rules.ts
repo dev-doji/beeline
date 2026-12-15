@@ -60,7 +60,7 @@ function usd(value: string) {
 export function alertMessage(rule: Rule, price: string, state = 1) {
   if (rule.mode === "band") {
     const high = state > 0;
-    return rule.symbol + " reached " + usd(price) + " (" + (high ? "upper target " + usd(rule.upper || "") : "lower target " + usd(rule.target)) + ").";
+    return rule.symbol + (high ? " hit your upside target of " + usd(rule.upper || "") : " hit your downside target of " + usd(rule.target)) + ". CoinGecko price: " + usd(price) + ".";
   }
   if (rule.mode === "drop" || rule.mode === "rise") {
     return rule.symbol + " " + (rule.mode === "drop" ? "fell" : "rose") + " at least " + rule.value + "% from " + usd(rule.baseline) + " to " + usd(price) + ".";

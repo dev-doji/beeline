@@ -5,7 +5,7 @@ Beeline helps Solana holders monitor the assets they own and act when prices mov
 ## How it works
 
 1. **See what you hold.** Beeline reads token balances from Solana Mainnet and uses CoinGecko to show price history for supported assets.
-2. **Set your exit targets.** Pick a lower price or a percentage drop from your entry price. For example, if you entered at $150, a 15% drop sets an alert at $127.50. The CoinGecko worker checks saved targets even when the dashboard is closed. Alerts appear in the dashboard and can also reach you through browser push when configured.
+2. **Set your exit targets.** Enter a downside target, an upside target, or both on the same holding. Each target can be a USD price or a percentage move from a starting price. For example, from $150, a 15% drop sets a $127.50 target and a 20% rise sets a $180 target. The CoinGecko worker checks saved targets even when the dashboard is closed. Alerts appear in the dashboard and can also reach you through browser push when configured.
 3. **Review a sale into USDC.** Open the alert, choose how much to sell, and get a fresh Jupiter quote. Beeline shows the CoinGecko price that triggered the alert beside the estimated proceeds, minimum received, and price impact when available. The swap needs your wallet approval. Liquidity and price changes affect what you can receive.
 
 Asset support depends on CoinGecko coverage for the specific Solana mint. A USDC sale also needs a Jupiter route for the amount you want to sell.
