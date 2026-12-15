@@ -51,6 +51,12 @@ export function alertDb() {
     if (!db.prepare("PRAGMA table_info(events)").all().some(field => field.name === "observed_price")) {
       db.exec("ALTER TABLE events ADD COLUMN observed_price TEXT");
     }
+    const destinations = [["watches", "receive_low"], ["watches", "receive_high"], ["events", "receive_mint"]] as const;
+    for (const [table, column] of destinations) {
+      if (!db.prepare("PRAGMA table_info(" + table + ")").all().some(field => field.name === column)) {
+        db.exec("ALTER TABLE " + table + " ADD COLUMN " + column + " TEXT NOT NULL DEFAULT ''");
+      }
+    }
     db.exec("COMMIT");
   } catch (error) {
     db.exec("ROLLBACK");

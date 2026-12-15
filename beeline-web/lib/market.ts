@@ -1,5 +1,22 @@
 export const SOL = "So11111111111111111111111111111111111111112";
 export const USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
+export const exitAssets = [
+  { mint: USDC, label: "USDC", decimals: 6 },
+  { mint: "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB", label: "USDT", decimals: 6 },
+  { mint: SOL, label: "SOL", decimals: 9 },
+  { mint: "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN", label: "JUP", decimals: 6 },
+] as const;
+
+export function referenceProceeds(quantity: bigint, inputDecimals: number, inputUsd: string, outputDecimals: number, outputUsd: string) {
+  const price = (value: string) => {
+    const [whole, fraction = ""] = value.split(".");
+    return rawAmount(whole + (fraction ? "." + fraction.slice(0, 18) : ""), 18) ?? 0n;
+  };
+  const from = price(inputUsd), to = price(outputUsd);
+  if (quantity <= 0n || from <= 0n || to <= 0n) return null;
+  return quantity * from * 10n ** BigInt(outputDecimals) / (to * 10n ** BigInt(inputDecimals));
+}
+
 export type Holding = { id: string; mint: string; raw: string; decimals: number; label: string };
 export type Market = { price: string | null; symbol: string | null; chartPool?: { address: string; name: string }; pools: { name: string; reserves: string }[]; checkedAt: string; error?: string };
 export type Quote = { output: string; minimum: string | null; priceImpact: number | null; checkedAt: string };

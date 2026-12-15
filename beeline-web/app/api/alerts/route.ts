@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { NextResponse, type NextRequest } from "next/server";
-import { isAddress } from "@/lib/market";
+import { exitAssets, isAddress } from "@/lib/market";
 import { row, rows, run, transaction } from "@/lib/alert-db";
 import { alertModes, orderedBounds, threshold, type AlertMode, type Rule, type AlertEvent } from "@/lib/alert-rules";
 import { emailReady, pushReady, sendEmail, validSubscription } from "@/lib/alert-delivery";
@@ -16,8 +16,8 @@ export async function GET(request: NextRequest) {
   const saved = request.cookies.get(cookie)?.value;
   const secret = saved && /^[a-f0-9]{64}$/.test(saved) ? saved : randomBytes(32).toString("hex");
   const device = digest(secret);
-  const rules = rows<Rule>("SELECT id,mint,symbol,mode,value,baseline,target,upper,active,checked_at,sell_low,sell_high FROM watches WHERE device=? AND wallet=? ORDER BY id", device, wallet);
-  const events = rows<AlertEvent>("SELECT id,mint,symbol,message,observed_at,sell_percent,observed_price FROM events WHERE device=? AND wallet=? AND mint NOT LIKE 'loan:%' ORDER BY id DESC LIMIT 10", device, wallet);
+  const rules = rows<Rule>("SELECT id,mint,symbol,mode,value,baseline,target,upper,active,checked_at,sell_low,sell_high,receive_low,receive_high FROM watches WHERE device=? AND wallet=? ORDER BY id", device, wallet);
+  const events = rows<AlertEvent>("SELECT id,mint,symbol,message,observed_at,sell_percent,observed_price,receive_mint FROM events WHERE device=? AND wallet=? AND mint NOT LIKE 'loan:%' ORDER BY id DESC LIMIT 10", device, wallet);
   const channels = row<{ push: string | null; email: string | null }>("SELECT push,email FROM channels WHERE device=?", device);
   const monitor = row<{ expires: number }>("SELECT expires FROM leases WHERE name='heartbeat'");
   const response = reply({ rules, events, push: !!channels?.push, email: channels?.email || "", emailAvailable: emailReady(),
@@ -83,8 +83,13 @@ export async function POST(request: NextRequest) {
   const value = body.value.trim();
   const sellLow = body.sellLow ?? 100;
   const sellHigh = body.sellHigh ?? 25;
-  if (![sellLow, sellHigh].every(n => Number.isInteger(n) && n >= 1 && n <= 100)) {
-    return reply({ error: "Enter a whole percentage from 1 to 100." }, 400);
+  if (![sellLow, sellHigh].every(n => Number.isInteger(n) && n >= 0 && n <= 100)) {
+    return reply({ error: "Enter a whole percentage from 0 to 100." }, 400);
+  }
+  const receiveLow = body.receiveLow ?? "";
+  const receiveHigh = body.receiveHigh ?? "";
+  if (![receiveLow, receiveHigh].every(value => value === "" || (value !== mint && exitAssets.some(asset => asset.mint === value)))) {
+    return reply({ error: "Choose a supported output token different from the holding." }, 400);
   }
   let baseline = "";
   let symbol = typeof body.symbol === "string" && /^[\p{L}\p{N} ._/$+-]{1,24}$/u.test(body.symbol) ? body.symbol : mint.slice(0, 8);
@@ -113,9 +118,9 @@ export async function POST(request: NextRequest) {
     if (!existing && ((row<{ count: number }>("SELECT count(*) AS count FROM watches WHERE device=?", device)?.count || 0) >= 25 ||
       (row<{ count: number }>("SELECT count(*) AS count FROM watches")?.count || 0) >= 600)) return false;
     if (existing) cancelPending(device, wallet, mint);
-    run(`INSERT INTO watches(device,wallet,mint,symbol,mode,value,baseline,target,upper,sell_low,sell_high) VALUES(?,?,?,?,?,?,?,?,?,?,?)
+    run(`INSERT INTO watches(device,wallet,mint,symbol,mode,value,baseline,target,upper,sell_low,sell_high,receive_low,receive_high) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
       ON CONFLICT(device,wallet,mint) DO UPDATE SET symbol=excluded.symbol,mode=excluded.mode,value=excluded.value,
-      baseline=excluded.baseline,target=excluded.target,upper=excluded.upper,sell_low=excluded.sell_low,sell_high=excluded.sell_high,active=0,checked_at=NULL`, device, wallet, mint, symbol, mode, value, baseline, target, upper, sellLow, sellHigh);
+      baseline=excluded.baseline,target=excluded.target,upper=excluded.upper,sell_low=excluded.sell_low,sell_high=excluded.sell_high,receive_low=excluded.receive_low,receive_high=excluded.receive_high,active=0,checked_at=NULL`, device, wallet, mint, symbol, mode, value, baseline, target, upper, sellLow, sellHigh, receiveLow, receiveHigh);
     return true;
   });
   return result ? reply({ ok: true, target, upper, baseline }) : reply({ error: "The alert limit has been reached." }, 429);

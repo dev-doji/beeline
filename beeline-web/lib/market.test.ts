@@ -1,3 +1,4 @@
+import { referenceProceeds } from "./market.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { atOrBelow, displayAmount, isAddress, rawAmount, SOL } from "./market.ts";
@@ -17,4 +18,9 @@ test("compares very small prices and ignores invalid values", () => {
   assert.equal(atOrBelow("58.00000000000000000000001", "58"), false);
   assert.equal(atOrBelow("", "1"), false);
   assert.equal(isAddress(SOL), true);
+});
+
+test("a Devnet exit simulation converts only the selected amount at reference prices", () => {
+  assert.equal(referenceProceeds(250000000n, 9, "120.00", 6, "1"), 30000000n);
+  assert.equal(referenceProceeds(250000000n, 9, "120.00", 6, ""), null);
 });

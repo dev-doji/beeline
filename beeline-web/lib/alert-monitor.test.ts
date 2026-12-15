@@ -41,16 +41,16 @@ test("the worker batches wallet rules by mint, deduplicates alerts and ignores o
       assert.equal(count(), 2);
       tick("127.49");
       assert.equal(count(), 4);
-      db.prepare("INSERT INTO watches(device,wallet,mint,symbol,mode,value,baseline,target,upper,sell_low,sell_high) VALUES(?,?,?,?,?,?,?,?,?,?,?)")
-        .run("two-way", "wallet", mint, "SOL", "band", "130", "", "130", "170", 75, 25);
+      db.prepare("INSERT INTO watches(device,wallet,mint,symbol,mode,value,baseline,target,upper,sell_low,sell_high,receive_low,receive_high) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)")
+        .run("two-way", "wallet", mint, "SOL", "band", "130", "", "130", "170", 75, 25, "downside-destination", "upside-destination");
       tick("130");
       tick("129");
       tick("170");
       tick("171");
       tick("150");
       tick("130");
-      const outcomes = db.prepare("SELECT observed_price, sell_percent, message FROM events WHERE device=? ORDER BY id").all("two-way");
-      assert.deepEqual(outcomes.map(event => [event.observed_price, event.sell_percent]), [["130", 75], ["170", 25], ["130", 75]]);
+      const outcomes = db.prepare("SELECT observed_price, sell_percent, receive_mint, message FROM events WHERE device=? ORDER BY id").all("two-way");
+      assert.deepEqual(outcomes.map(event => [event.observed_price, event.sell_percent, event.receive_mint]), [["130", 75, "downside-destination"], ["170", 25, "upside-destination"], ["130", 75, "downside-destination"]]);
       assert.match(String(outcomes[0].message), /downside target/);
       assert.match(String(outcomes[1].message), /upside target/);
       assert.equal(db.prepare("SELECT count(*) AS total FROM delivery").get()?.total, 0);

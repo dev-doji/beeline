@@ -8,7 +8,7 @@ import { LoanMonitor } from "@/components/LoanMonitor";
 import { SwapApproval } from "@/components/SwapApproval";
 import { PriceChart } from "@/components/PriceChart";
 import { BeeMark } from "@/components/BeeMark";
-import { displayAmount, formatUsd, isAddress, rawAmount, SOL, USDC, type Holding, type Market, type Quote } from "@/lib/market";
+import { displayAmount, exitAssets, formatUsd, isAddress, rawAmount, referenceProceeds, SOL, USDC, type Holding, type Market, type Quote } from "@/lib/market";
 import "./dashboard.css";
 
 type Wallet = ReturnType<ReturnType<typeof getWallets>["get"]>[number];
@@ -22,10 +22,11 @@ const nairaPrice = new Intl.NumberFormat("en-NG", { style: "currency", currency:
 type TargetUnit = "usd" | "percent";
 type TriggerEditor = {
   id: string; price: string; upper: string; entry: string;
-  lowUnit: TargetUnit; highUnit: TargetUnit; sellLow: number; sellHigh: number;
+  lowUnit: TargetUnit; highUnit: TargetUnit; sellLow: number | ""; sellHigh: number | ""; receiveLow: string; receiveHigh: string;
 };
 
-function editTrigger(id: string, rule?: Rule): TriggerEditor {
+function editTrigger(id: string, mint: string, rule?: Rule): TriggerEditor {
+  const fallback = exitAssets.find(asset => asset.mint !== mint)?.mint || "";
   const upperOnly = rule?.mode === "above" || rule?.mode === "rise";
   return {
     id,
@@ -36,6 +37,8 @@ function editTrigger(id: string, rule?: Rule): TriggerEditor {
     highUnit: rule?.mode === "rise" ? "percent" : "usd",
     sellLow: rule?.sell_low ?? 100,
     sellHigh: rule?.sell_high ?? 25,
+    receiveLow: rule?.receive_low || fallback,
+    receiveHigh: rule?.receive_high || fallback,
   };
 }
 
@@ -202,7 +205,7 @@ export function Dashboard() {
           {error && <p className="dash-error" role="alert">{error}</p>}
         </section>
       ) : <>
-        {demo && <p className="dash-alert">Devnet demo · Test SOL balances use CoinGecko’s mainnet SOL reference price. Trades, loans and transfers are disabled here.</p>}
+        {demo && <p className="dash-alert">Devnet demo · Test SOL balances use CoinGecko’s mainnet SOL reference price. Use simulated exits to try the flow without sending a transaction.</p>}
         <nav className="dash-workspace-tabs" aria-label="Beeline workspace">
           <button type="button" className="dash-button dash-small" aria-pressed={view === "holdings"} onClick={() => setView("holdings")}>Holdings</button>
           {!demo && <><button type="button" className="dash-button dash-small" aria-pressed={view === "loans"} onClick={() => setView("loans")}>Loans</button>
@@ -385,7 +388,8 @@ function Holdings({ address, label, wallet, onCashOut, showWorkspace }: { addres
     setSaving(true);
     try {
       await alertAction({ action: "save", mint: item.mint, mode: "band", value: lowerTarget, upper: upperTarget,
-        sellLow: low ? editor.sellLow : 100, sellHigh: high ? editor.sellHigh : 25, symbol: assetData[item.mint]?.symbol || item.label });
+        sellLow: low ? Number(editor.sellLow) : 100, sellHigh: high ? Number(editor.sellHigh) : 25,
+        receiveLow: low && editor.sellLow ? editor.receiveLow : "", receiveHigh: high && editor.sellHigh ? editor.receiveHigh : "", symbol: assetData[item.mint]?.symbol || item.label });
       setEditor(null);
     } catch (error) { setTriggerError(message(error)); }
     finally { setSaving(false); }
@@ -444,7 +448,7 @@ function Holdings({ address, label, wallet, onCashOut, showWorkspace }: { addres
     handledAlert.current = id;
     setHidden(list => list.filter(value => value !== item.id));
     setSelected(item.id);
-    setJump({ id: item.id, section: demo ? "asset" : "exit" });
+    setJump({ id: item.id, section: alert.sell_percent ? "exit" : "asset" });
     setSellReview({ id: item.id, alert, revision: id });
   }, [address, holdings, settings]);
 
@@ -459,8 +463,7 @@ function Holdings({ address, label, wallet, onCashOut, showWorkspace }: { addres
 
   const destinations = [...new Map<string, SwapAsset>([
     ...holdings.map(item => [item.mint, { ...item, label: assetData[item.mint]?.symbol || item.label }] as const),
-    [SOL, { mint: SOL, label: "SOL", decimals: 9 }],
-    [USDC, { mint: USDC, label: "USDC", decimals: 6 }],
+    ...exitAssets.map(asset => [asset.mint, asset] as const),
   ]).values()].sort((a, b) => Number(b.mint === USDC) - Number(a.mint === USDC));
   const solBalance = holdings.find(item => item.id === "native")?.raw ?? "0";
   const usdcBalance = holdings.find(item => item.mint === USDC)?.raw ?? "0";
@@ -508,7 +511,7 @@ function Holdings({ address, label, wallet, onCashOut, showWorkspace }: { addres
           <span><strong>{alert.message}</strong> <time>{new Date(alert.observed_at).toLocaleString()}</time></span>
           {holdings.some(item => item.mint === alert.mint) ? <div className="dash-alert-actions">
             <button className="dash-button dash-small" onClick={() => openAlertAsset(alert.mint, "asset")}>View asset</button>
-            {!demo && <button className="dash-button dash-small dash-primary" onClick={() => openAlertAsset(alert.mint, "exit", alert)}>Review sale</button>}
+            {(alert.sell_percent ?? 0) > 0 && <button className="dash-button dash-small dash-primary" onClick={() => openAlertAsset(alert.mint, "exit", alert)}>{demo ? "Review simulated exit" : "Review sale"}</button>}
           </div> : !loading && <span>Asset no longer in current holdings.</span>}
         </div>)}
       </div>}
@@ -536,7 +539,7 @@ function Holdings({ address, label, wallet, onCashOut, showWorkspace }: { addres
                       <div className="dash-row-actions">
                         <button type="button" className="dash-button dash-small dash-trigger-action" aria-expanded={editing}
                           aria-label={(rule ? "Edit trigger for " : "Set trigger for ") + symbol}
-                          disabled={saving} onClick={() => { setTriggerError(""); setEditor(editing ? null : editTrigger(item.id, rule)); }}>
+                          disabled={saving} onClick={() => { setTriggerError(""); setEditor(editing ? null : editTrigger(item.id, item.mint, rule)); }}>
                           <BellRing size={14} aria-hidden /> {rule ? "Edit trigger" : "Set trigger"}
                         </button>
                         {rule && <button type="button" className="dash-button dash-small dash-remove-action"
@@ -561,6 +564,7 @@ function Holdings({ address, label, wallet, onCashOut, showWorkspace }: { addres
                             const field = lower ? "price" : "upper";
                             const unitField = lower ? "lowUnit" : "highUnit";
                             const sellField = lower ? "sellLow" : "sellHigh";
+                            const receiveField = lower ? "receiveLow" : "receiveHigh";
                             const unit = editor[unitField];
                             const target = editor[field].trim() && unit === "percent"
                               ? threshold(lower ? "drop" : "rise", editor[field].trim(), editor.entry.trim() || data?.price || "") : null;
@@ -583,10 +587,25 @@ function Holdings({ address, label, wallet, onCashOut, showWorkspace }: { addres
                                 </label>
                               </div>
                               {target && <p>Alert at {formatUsd(target)}</p>}
-                              {!demo && editor[field].trim() && <label>Pre-fill this share for sale review (%)
-                                <input type="number" min={1} max={100} required value={editor[sellField] || ""}
-                                  onChange={event => setEditor({ ...editor, [sellField]: Number(event.target.value) })} />
-                              </label>}
+                              {editor[field].trim() && <div className="dash-target-inputs">
+                                <label>When this target hits
+                                  <select value={editor[sellField] === 0 ? "notify" : "review"} onChange={event => setEditor({ ...editor, [sellField]: event.target.value === "notify" ? 0 : lower ? 100 : 25 })}>
+                                    <option value="notify">Notify me</option>
+                                    <option value="review">{demo ? "Notify and offer a simulated exit" : "Notify and prepare a sale review"}</option>
+                                  </select>
+                                </label>
+                                {editor[sellField] !== 0 && <>
+                                  <label>Share of balance to sell (%)
+                                    <input type="number" min={1} max={100} required value={editor[sellField]}
+                                      onChange={event => setEditor({ ...editor, [sellField]: event.target.value === "" ? "" : event.target.valueAsNumber })} />
+                                  </label>
+                                  <label>Receive
+                                    <select value={editor[receiveField]} onChange={event => setEditor({ ...editor, [receiveField]: event.target.value })}>
+                                      {exitAssets.filter(asset => asset.mint !== item.mint).map(asset => <option key={asset.mint} value={asset.mint}>{asset.label}</option>)}
+                                    </select>
+                                  </label>
+                                </>}
+                              </div>}
                             </fieldset>;
                           })}
                         </div>
@@ -686,12 +705,13 @@ function Position({ holding, destinations, assetLabel, address, wallet, onSwap, 
   const [amount, setAmount] = useState(() => initialPercent
     ? displayAmount(String(BigInt(holding.raw) * BigInt(initialPercent) / 100n), holding.decimals)
     : "");
-  const [destinationMint, setDestinationMint] = useState(() => destinations[0].mint);
+  const [destinationMint, setDestinationMint] = useState(() => alert?.receive_mint || destinations[0].mint);
   const destination = destinations.find(token => token.mint === destinationMint) ?? destinations[0];
   const [market, setMarket] = useState<Market | null>(null);
   const [marketError, setMarketError] = useState("");
   const [quote, setQuote] = useState<Quote | null>(null);
   const [quoteError, setQuoteError] = useState("");
+  const [simulated, setSimulated] = useState<{ sold: bigint; output: bigint }>();
   const [quoting, setQuoting] = useState(false);
   const [swapBusy, setSwapBusy] = useState(false);
   const [quotedAmount, setQuotedAmount] = useState("");
@@ -724,6 +744,7 @@ function Position({ holding, destinations, assetLabel, address, wallet, onSwap, 
   function changeSellAmount(value: string) {
     request.current?.abort();
     setAmount(value);
+    setSimulated(undefined);
     setQuote(null);
     setQuoteError("");
     setQuoting(false);
@@ -743,6 +764,14 @@ function Position({ holding, destinations, assetLabel, address, wallet, onSwap, 
     setQuote(null);
     setQuoteError("");
     try {
+      if (demo) {
+        setSimulated(undefined);
+        const prices = await getData<AssetData>("/api/assets?mints=" + holding.mint + "," + destination.mint, controller.signal);
+        const proceeds = referenceProceeds(quantity, holding.decimals, prices[holding.mint]?.price || "", destination.decimals, prices[destination.mint]?.price || "");
+        if (proceeds === null || proceeds <= 0n) throw new Error("CoinGecko reference prices are unavailable for this amount.");
+        if (!controller.signal.aborted) setSimulated({ sold: quantity, output: proceeds });
+        return;
+      }
       const result = await getData<Quote>("/api/quote?mint=" + holding.mint + "&amount=" + quantity + "&outputMint=" + destination.mint, controller.signal);
       if (!controller.signal.aborted) { setQuote(result); setQuotedAmount(String(quantity)); setQuotedOutputMint(destination.mint); }
     } catch (err) {
@@ -759,10 +788,10 @@ function Position({ holding, destinations, assetLabel, address, wallet, onSwap, 
       <PriceChart mint={holding.mint} pool={market?.chartPool?.address} poolName={market?.chartPool?.name} symbol={symbol}
         problem={marketError || (market && !market.chartPool ? "No CoinGecko pool is available for this asset." : "")} />
       </div>
-      {!demo && <section id="asset-exit" tabIndex={-1} className="dash-card dash-preview" aria-label="Preview an exit">
+      <section id="asset-exit" tabIndex={-1} className="dash-card dash-preview" aria-label="Preview an exit">
         <div className="dash-preview-heading">
           <div>
-            <h2>Review sale</h2>
+            <h2>{demo ? "Review simulated exit" : "Review sale"}</h2>
             <p>{initialPercent ? "Your alert suggested selling " + initialPercent + "% of your current balance." : "Choose how much " + symbol + " to sell."}</p>
           </div>
           <span className="dash-token">{symbol} <ArrowRight size={15} aria-hidden /> {destination.label}</span>
@@ -789,12 +818,12 @@ function Position({ holding, destinations, assetLabel, address, wallet, onSwap, 
             </div>
           </div>
           <label>Receive<select value={destination.mint} disabled={swapBusy} onChange={event => {
-            request.current?.abort(); setDestinationMint(event.target.value); setQuote(null); setQuoteError(""); setQuoting(false);
+            request.current?.abort(); setDestinationMint(event.target.value); setQuote(null); setSimulated(undefined); setQuoteError(""); setQuoting(false);
           }}>
             {destinations.map(token => <option key={token.mint} value={token.mint}>{token.label}</option>)}
           </select></label>
           <button className="dash-button dash-primary" disabled={quoting || swapBusy}>
-            {quoting ? "Getting quote…" : "Get quote"} <ArrowRight size={17} aria-hidden />
+            {quoting ? "Checking prices…" : demo ? "Simulate swap" : "Get quote"} <ArrowRight size={17} aria-hidden />
           </button>
         </form>
         <div className="dash-sale-comparison">
@@ -804,9 +833,15 @@ function Position({ holding, destinations, assetLabel, address, wallet, onSwap, 
             <p><time dateTime={new Date(alert.observed_at).toISOString()}>{new Date(alert.observed_at).toLocaleString()}</time></p>
           </div>}
           <div>
-            <h3>Jupiter sale quote</h3>
+            <h3>{demo ? "Simulated swap" : "Jupiter sale quote"}</h3>
+            {demo && <p>Uses CoinGecko reference prices before fees and slippage. Your wallet balance stays unchanged.</p>}
+            {simulated && <div role="status">
+              <p>Would swap <strong>{displayAmount(String(simulated.sold), holding.decimals)} {symbol}</strong></p>
+              <p>Estimated output <strong>{displayAmount(String(simulated.output), destination.decimals)} {destination.label}</strong></p>
+              <p>Would keep <strong>{displayAmount(String(balance > simulated.sold ? balance - simulated.sold : 0n), holding.decimals)} {symbol}</strong></p>
+            </div>}
             {quoteError && <p className="dash-error" role="alert">{quoteError}</p>}
-            {!quote && !quoteError && <p>{quoting ? "Checking available routes…" : "Get a quote for the amount you want to sell."}</p>}
+            {!demo && !quote && !quoteError && <p>{quoting ? "Checking available routes…" : "Get a quote for the amount you want to sell."}</p>}
             {quote && quotedOutputMint === destination.mint && <div className="dash-result">
           <div role="status">
             <p>Estimated proceeds</p>
@@ -823,14 +858,14 @@ function Position({ holding, destinations, assetLabel, address, wallet, onSwap, 
         </div>}
           </div>
         </div>
-        {quote && quotedOutputMint === destination.mint && wallet && <SwapApproval key={quote.checkedAt}
+        {!demo && quote && quotedOutputMint === destination.mint && wallet && <SwapApproval key={quote.checkedAt}
           wallet={wallet} address={address} inputMint={holding.mint} outputMint={destination.mint} amount={quotedAmount}
           inputLabel={symbol} inputDecimals={holding.decimals} outputLabel={destination.label} outputDecimals={destination.decimals}
           setBusy={setSwapBusy} onConfirmed={result => onSwap({ ...destination, ...result })} />}
-      </section>}
+      </section>
       <details className="dash-disclosure dash-support">
         <summary><Droplets size={18} aria-hidden /> Market and liquidity <ChevronDown size={16} aria-hidden /></summary>
-        {marketError && <p role="status">{marketError} You can still get a Jupiter quote.</p>}
+        {marketError && <p role="status">{marketError} {!demo && "You can still get a Jupiter quote."}</p>}
         {market && !marketError && <p>{market.price ? "$" + market.price : "Reference price unavailable"} · CoinGecko · {new Date(market.checkedAt).toLocaleTimeString()}</p>}
         {!market && !marketError && <p role="status">Checking market data…</p>}
         {market && !marketError && market.pools.length > 0 && <ul className="dash-pools">

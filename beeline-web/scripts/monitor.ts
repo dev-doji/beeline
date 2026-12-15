@@ -1,5 +1,5 @@
 import { rows, run, transaction } from "../lib/alert-db.ts";
-import { alertMessage, suggestedSellPercent, triggerState, type Rule } from "../lib/alert-rules.ts";
+import { alertMessage, suggestedReceiveMint, suggestedSellPercent, triggerState, type Rule } from "../lib/alert-rules.ts";
 import { loanKey, oracleFresh, percent, readLoans, readVault } from "../lib/lending.ts";
 import { marketBatch } from "../lib/alert-prices.ts";
 import { emailReady, pushReady, sendEmail, sendPush, validSubscription } from "../lib/alert-delivery.ts";
@@ -18,11 +18,11 @@ async function checkPrices() {
       if (!price) continue;
       const hit = triggerState(watch, price);
       if (hit === null) continue;
-      const updated = run("UPDATE watches SET active=?, checked_at=? WHERE id=? AND mode=? AND value=? AND baseline=? AND target=? AND upper=? AND active=? AND sell_low=? AND sell_high=?",
-        hit, now, watch.id, watch.mode, watch.value, watch.baseline, watch.target, watch.upper || "", watch.active, watch.sell_low ?? 100, watch.sell_high ?? 25);
+      const updated = run("UPDATE watches SET active=?, checked_at=? WHERE id=? AND mode=? AND value=? AND baseline=? AND target=? AND upper=? AND active=? AND sell_low=? AND sell_high=? AND receive_low=? AND receive_high=?",
+        hit, now, watch.id, watch.mode, watch.value, watch.baseline, watch.target, watch.upper || "", watch.active, watch.sell_low ?? 100, watch.sell_high ?? 25, watch.receive_low ?? "", watch.receive_high ?? "");
       if (updated.changes !== 1 || !hit || watch.active === hit) continue;
-      const event = run("INSERT INTO events(device,wallet,mint,symbol,message,observed_at,sell_percent,observed_price) VALUES(?,?,?,?,?,?,?,?)",
-        watch.device, watch.wallet, watch.mint, watch.symbol, alertMessage(watch, price, hit), now, suggestedSellPercent(watch, hit), price);
+      const event = run("INSERT INTO events(device,wallet,mint,symbol,message,observed_at,sell_percent,observed_price,receive_mint) VALUES(?,?,?,?,?,?,?,?,?)",
+        watch.device, watch.wallet, watch.mint, watch.symbol, alertMessage(watch, price, hit), now, suggestedSellPercent(watch, hit), price, suggestedReceiveMint(watch, hit));
       run("INSERT INTO delivery(event_id,next_at) VALUES(?,?)", event.lastInsertRowid, now);
     }
   });

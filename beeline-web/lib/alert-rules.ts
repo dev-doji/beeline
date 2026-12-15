@@ -1,7 +1,7 @@
 export const alertModes = ["below", "above", "band", "drop", "rise"] as const;
 export type AlertMode = typeof alertModes[number];
-export type Rule = { id: number; mint: string; symbol: string; mode: AlertMode; value: string; baseline: string; target: string; upper?: string; active: number; sell_low?: number; sell_high?: number };
-export type AlertEvent = { id: number; mint: string; symbol: string; message: string; observed_at: number; sell_percent?: number; observed_price?: string | null };
+export type Rule = { id: number; mint: string; symbol: string; mode: AlertMode; value: string; baseline: string; target: string; upper?: string; active: number; sell_low?: number; sell_high?: number; receive_low?: string; receive_high?: string };
+export type AlertEvent = { id: number; mint: string; symbol: string; message: string; observed_at: number; sell_percent?: number; observed_price?: string | null; receive_mint?: string };
 
 const scale = 36;
 function units(value: string): bigint {
@@ -37,9 +37,16 @@ export function triggerState(rule: Pick<Rule, "mode" | "target" | "upper">, pric
   return lower > 0n && current <= lower ? -1 : upper > 0n && current >= upper ? 1 : 0;
 }
 
+function upsideTarget(rule: Rule, state: number) {
+  return rule.mode === "band" ? state > 0 : rule.mode === "above" || rule.mode === "rise";
+}
+
+export function suggestedReceiveMint(rule: Rule, state: number) {
+  return (upsideTarget(rule, state) ? rule.receive_high : rule.receive_low) || "";
+}
+
 export function suggestedSellPercent(rule: Rule, state: number) {
-  const upside = rule.mode === "band" ? state > 0 : rule.mode === "above" || rule.mode === "rise";
-  return upside ? rule.sell_high ?? 25 : rule.sell_low ?? 100;
+  return upsideTarget(rule, state) ? rule.sell_high ?? 25 : rule.sell_low ?? 100;
 }
 
 export function priceForPositionTarget(nairaTarget: string, nairaCost: string, entryPrice: string) {
