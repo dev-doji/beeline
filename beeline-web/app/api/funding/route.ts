@@ -1,3 +1,4 @@
+import { isBeelineRequest } from "@/lib/request-origin";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { NextResponse, type NextRequest } from "next/server";
 import { alertDb, row, run } from "@/lib/alert-db";
@@ -87,8 +88,7 @@ function payment(data: Record<string, any>, direction: Direction, reference: str
 }
 
 export async function POST(request: NextRequest) {
-  const origin = request.headers.get("origin"), host = request.headers.get("host");
-  if (!origin || !host || !["http://" + host, "https://" + host].includes(origin)) return reply({ error: "Invalid request origin." }, 403);
+  if (!isBeelineRequest(request)) return reply({ error: "Invalid request origin." }, 403);
   if (!key()) return reply({ error: "OnSwitch is not configured." }, 503);
   let data;
   try {

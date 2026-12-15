@@ -1,3 +1,4 @@
+import { isBeelineRequest } from "@/lib/request-origin";
 import { createHash, randomBytes } from "node:crypto";
 import { NextResponse, type NextRequest } from "next/server";
 import { exitAssets, isAddress } from "@/lib/market";
@@ -27,9 +28,7 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
-  const host = request.headers.get("host");
-  const origin = request.headers.get("origin");
-  if (!origin || !host || !["https://" + host, "http://" + host].includes(origin)) return reply({ error: "Invalid request origin." }, 403);
+  if (!isBeelineRequest(request)) return reply({ error: "Invalid request origin." }, 403);
   const secret = request.cookies.get(cookie)?.value;
   if (!secret || !/^[a-f0-9]{64}$/.test(secret)) return reply({ error: "Refresh Beeline and try again." }, 401);
   const device = digest(secret);

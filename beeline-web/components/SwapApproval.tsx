@@ -39,7 +39,7 @@ export function SwapApproval({ wallet, address, inputMint, outputMint, amount, i
   const signer = wallet.features["solana:signTransaction"] as Signer | undefined;
   const account = wallet.accounts.find(item => item.address === address && item.chains.includes("solana:mainnet"));
   if (!account || !signer?.supportedTransactionVersions.includes(0)) {
-    return <p>This account can review and sign the swap in Jupiter.</p>;
+    return <p>This wallet can’t approve this swap in Beeline. If you use Phantom, open its Swap tab and select {inputLabel} and {outputLabel} to review a fresh quote.</p>;
   }
 
   async function prepare() {
@@ -61,6 +61,11 @@ export function SwapApproval({ wallet, address, inputMint, outputMint, amount, i
 
   async function approve() {
     if (!order || !signer || !account || running.current) return;
+    if (!wallet.accounts.some(item => item.address === address && item.chains.includes("solana:mainnet"))) {
+      setOrder(undefined);
+      setError("Your connected account changed. Select the holding in your current wallet.");
+      return;
+    }
     if (Date.now() >= order.expires) {
       setOrder(undefined);
       setError("The quote expired. Prepare a fresh swap.");
@@ -112,5 +117,7 @@ export function SwapApproval({ wallet, address, inputMint, outputMint, amount, i
       {result.signature && <> <a target="_blank" rel="noreferrer" href={"https://explorer.solana.com/tx/" + result.signature}>View transaction</a></>}
     </p>}
     {error && <p className="dash-error" role="alert">{error}</p>}
+    {(error || result?.state === "failed") && wallet.name === "Phantom" &&
+      <p>You can also open Phantom’s Swap tab and select {inputLabel} → {outputLabel} for a fresh quote.</p>}
   </div>;
 }

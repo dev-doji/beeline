@@ -3,7 +3,7 @@
 import { Fragment, useEffect, useRef, useState, type FormEvent } from "react";
 import { getWallets } from "@wallet-standard/app";
 import { ArrowRight, ArrowUpRight, BellRing, ChevronDown, Droplets, Wallet, X } from "lucide-react";
-import { Funding } from "@/components/Funding";
+import { Funding, hasPendingOnRamp } from "@/components/Funding";
 import { LoanMonitor } from "@/components/LoanMonitor";
 import { SwapApproval } from "@/components/SwapApproval";
 import { PriceChart } from "@/components/PriceChart";
@@ -46,6 +46,19 @@ type SwapAsset = Pick<Holding, "mint" | "label" | "decimals">;
 
 const demo = process.env.NEXT_PUBLIC_BEELINE_DEVNET === "true";
 const walletChain = demo ? "solana:devnet" : "solana:mainnet";
+const walletPreference = "beeline:wallet:" + walletChain;
+type WalletConnect = { connect: (input?: { silent?: boolean }) => Promise<{ accounts: Accounts }> };
+
+function savedWallet() {
+  try { return localStorage.getItem(walletPreference); } catch { return null; }
+}
+
+function rememberWallet(name?: string) {
+  try {
+    if (name) localStorage.setItem(walletPreference, name);
+    else localStorage.setItem(walletPreference, "");
+  } catch { /* The live connection still works without browser storage. */ }
+}
 
 function isSolanaWallet(wallet: Wallet) {
   return wallet.chains.includes(walletChain) && "standard:connect" in wallet.features;
@@ -71,6 +84,12 @@ export function Dashboard() {
   const [activeWallet, setActiveWallet] = useState<Wallet | null>(null);
   const [address, setAddress] = useState("");
   const [cashOut, setCashOut] = useState(false);
+  const [fundingMounted, setFundingMounted] = useState(false);
+  const [fundingNotice, setFundingNotice] = useState("");
+  const [balanceRevision, setBalanceRevision] = useState(0);
+  const [restoring, setRestoring] = useState(true);
+  const manualSelection = useRef(0);
+  const triedWallets = useRef(new WeakSet<Wallet>());
   const [view, setView] = useState<"holdings" | "loans" | "funding">("holdings");
   useEffect(() => { const section = new URLSearchParams(location.search).get("view"); if (!demo && (section === "loans" || section === "funding")) setView(section); }, []);
   const [input, setInput] = useState("");
@@ -113,20 +132,60 @@ export function Dashboard() {
     function sync(accounts: Accounts) {
       const next = walletAddress(accounts);
       setAddress(next);
-      if (!next) setActiveWallet(null);
+      if (!next) {
+        manualSelection.current++;
+        setActiveWallet(null);
+        setView("holdings");
+      }
     }
     sync(activeWallet.accounts);
     return events?.on("change", change => { if (change.accounts) sync(change.accounts); });
   }, [activeWallet]);
 
+  useEffect(() => {
+    if (address && hasPendingOnRamp(address)) {
+      setFundingMounted(true);
+      setFundingNotice("Checking your OnSwitch transfer. Your balance updates automatically.");
+    } else {
+      setFundingNotice("");
+    }
+  }, [address]);
+
+  useEffect(() => {
+    if (activeWallet) { setRestoring(false); return; }
+    const name = savedWallet() ?? "Phantom";
+    if (!name) { setRestoring(false); return; }
+    const wallet = wallets.find(item => item.name === name);
+    if (!wallet) {
+      const timeout = window.setTimeout(() => setRestoring(false), 1200);
+      return () => window.clearTimeout(timeout);
+    }
+    if (triedWallets.current.has(wallet)) return;
+    triedWallets.current.add(wallet);
+    const selection = manualSelection.current;
+    const feature = wallet.features["standard:connect"] as WalletConnect;
+    const timeout = window.setTimeout(() => setRestoring(false), 1200);
+    const current = () => manualSelection.current === selection;
+    void (async () => {
+      try {
+        const next = walletAddress(wallet.accounts) || walletAddress((await feature.connect({ silent: true })).accounts);
+        if (next && current()) { setActiveWallet(wallet); setAddress(next); }
+      } catch { /* An untrusted or locked wallet can be connected from the picker. */ }
+      finally { window.clearTimeout(timeout); if (current()) setRestoring(false); }
+    })();
+  }, [wallets, activeWallet]);
+
   async function connect(wallet: Wallet) {
+    manualSelection.current++;
+    setRestoring(false);
     setWalletError("");
     setConnecting(wallet);
     try {
-      const feature = wallet.features["standard:connect"] as { connect: () => Promise<{ accounts: Accounts }> };
+      const feature = wallet.features["standard:connect"] as WalletConnect;
       const next = walletAddress((await feature.connect()).accounts);
       if (!next) throw new Error(demo ? "Select a Solana Devnet account or paste its public address." : "Select a Solana mainnet account in your wallet.");
       walletPicker.current?.close();
+      rememberWallet(wallet.name);
       setActiveWallet(wallet);
       setAddress(next);
     } catch (err) { setWalletError(message(err)); }
@@ -134,6 +193,12 @@ export function Dashboard() {
   }
 
   async function disconnect() {
+    manualSelection.current++;
+    rememberWallet();
+    setRestoring(false);
+    setFundingMounted(false);
+    setFundingNotice("");
+    setView("holdings");
     const feature = activeWallet?.features["standard:disconnect"] as { disconnect: () => Promise<void> } | undefined;
     setActiveWallet(null);
     setAddress("");
@@ -145,6 +210,11 @@ export function Dashboard() {
     event.preventDefault();
     const value = input.trim();
     if (!isAddress(value)) { setError("Enter a valid Solana public address."); return; }
+    manualSelection.current++;
+    rememberWallet();
+    setRestoring(false);
+    setFundingMounted(false);
+    setFundingNotice("");
     setActiveWallet(null);
     setError("");
     setAddress(value);
@@ -158,7 +228,7 @@ export function Dashboard() {
         </a>
         {address && <button className="dash-button dash-small" onClick={disconnect}>{activeWallet ? "Disconnect" : "Clear address"}</button>}
       </header>
-      {!address ? (
+      {restoring && !address ? <p className="dash-alert" role="status">Reconnecting your wallet…</p> : !address ? (
         <section className="dash-card dash-onboarding">
           <div className="dash-feature-icon"><Wallet size={23} aria-hidden /></div>
           <h1>Connect wallet</h1>
@@ -209,17 +279,38 @@ export function Dashboard() {
         <nav className="dash-workspace-tabs" aria-label="Beeline workspace">
           <button type="button" className="dash-button dash-small" aria-pressed={view === "holdings"} onClick={() => setView("holdings")}>Holdings</button>
           {!demo && <><button type="button" className="dash-button dash-small" aria-pressed={view === "loans"} onClick={() => setView("loans")}>Loans</button>
-          <button type="button" className="dash-button dash-small" aria-pressed={view === "funding"} onClick={() => { setCashOut(false); setView("funding"); }}>Funding</button></>}
+          {activeWallet && <button type="button" className="dash-button dash-small" aria-pressed={view === "funding"} onClick={() => { setCashOut(false); setFundingMounted(true); setView("funding"); }}>Funding</button>}</>}
         </nav>
-        <Holdings showWorkspace={view === "holdings"} key={address} address={address} wallet={activeWallet} label={activeWallet?.name || "Public address"} onCashOut={() => { setCashOut(true); setView("funding"); }} />
+        {view === "holdings" && fundingNotice && <p className="dash-alert" role="status">{fundingNotice}</p>}
+        <Holdings showWorkspace={view === "holdings" || (view === "funding" && !activeWallet)} key={address} address={address} wallet={activeWallet} label={activeWallet?.name || "Public address"}
+          balanceRevision={balanceRevision} onCashOut={() => { setCashOut(true); setFundingMounted(true); setView("funding"); }} />
         {view === "loans" && <LoanMonitor key={address} address={address} wallet={activeWallet} />}
-        {view === "funding" && <Funding key={address} wallet={address} initialDirection={cashOut ? "offramp" : "onramp"} />}
+        {activeWallet && (view === "funding" || fundingMounted) && <div hidden={view !== "funding"}>
+          <Funding key={address} wallet={address} initialDirection={cashOut ? "offramp" : "onramp"}
+            onSent={() => {
+              setFundingNotice("Waiting for OnSwitch to confirm your transfer. Your balance updates automatically.");
+              setBalanceRevision(value => value + 1);
+              setView("holdings");
+              const url = new URL(location.href);
+              if (url.searchParams.get("view") === "funding") {
+                url.searchParams.delete("view");
+                history.replaceState(history.state, "", url);
+              }
+            }} onDepositUpdate={status => {
+              setFundingNotice(status === "COMPLETED"
+                ? "OnSwitch confirmed your deposit. Your wallet balance is refreshing."
+                : "OnSwitch reported " + status.toLowerCase() + ". Open Funding for details.");
+              setBalanceRevision(value => value + 1);
+            }} />
+        </div>}
       </>}
     </div>
   );
 }
 
-function Holdings({ address, label, wallet, onCashOut, showWorkspace }: { address: string; label: string; wallet: Wallet | null; onCashOut: () => void; showWorkspace: boolean }) {
+function Holdings({ address, label, wallet, onCashOut, showWorkspace, balanceRevision }: {
+  address: string; label: string; wallet: Wallet | null; onCashOut: () => void; showWorkspace: boolean; balanceRevision: number;
+}) {
   const [holdings, setHoldings] = useState<Holding[]>([]);
   const [receipt, setReceipt] = useState<SaleReceipt>();
   const handledAlert = useRef<number | null>(null);
@@ -264,7 +355,7 @@ function Holdings({ address, label, wallet, onCashOut, showWorkspace }: { addres
     }).catch(err => { if (!controller.signal.aborted) setError(message(err)); })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [address, refresh]);
+  }, [address, refresh, balanceRevision]);
   useEffect(() => {
     function refreshVisible() {
       if (document.visibilityState === "visible") setRefresh(value => value + 1);
@@ -331,7 +422,7 @@ function Holdings({ address, label, wallet, onCashOut, showWorkspace }: { addres
         if (controller.signal.aborted) return;
         setSettings(data);
         setWatchIssue("");
-        for (const item of holdings) {
+        for (const item of wallet || demo ? holdings : []) {
           const key = triggerKey(address, item.id);
           let saved = "";
           try { saved = localStorage.getItem(key) || ""; } catch { break; }
@@ -351,9 +442,10 @@ function Holdings({ address, label, wallet, onCashOut, showWorkspace }: { addres
     void refreshAlerts();
     const timer = window.setInterval(refreshAlerts, 10_000);
     return () => { controller.abort(); window.clearInterval(timer); };
-  }, [address, holdings, settingsUrl]);
+  }, [address, holdings, settingsUrl, wallet]);
 
   async function alertAction(data: Record<string, unknown>) {
+    if (!wallet && !demo) throw new Error("Connect your wallet to update your alerts.");
     const response = await fetch("/api/alerts", { method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ ...data, wallet: address }) });
     if (!response.ok) throw new Error((await response.json()).error || "Could not update this alert.");
@@ -410,7 +502,7 @@ function Holdings({ address, label, wallet, onCashOut, showWorkspace }: { addres
         throw new Error("Browser push is unavailable on this device.");
       }
       if (await Notification.requestPermission() !== "granted") throw new Error("Permission was declined. In-app alerts are still available.");
-      const registration = await navigator.serviceWorker.register("/beeline-push.js");
+      const registration = await navigator.serviceWorker.register("/app/beeline-push.js", { scope: "/app" });
       const ready = registration.active ? registration : await navigator.serviceWorker.ready;
       const text = settings.pushKey.replace(/-/g, "+").replace(/_/g, "/").padEnd(Math.ceil(settings.pushKey.length / 4) * 4, "=");
       const key = Uint8Array.from(atob(text), char => char.charCodeAt(0));
@@ -503,7 +595,7 @@ function Holdings({ address, label, wallet, onCashOut, showWorkspace }: { addres
           ? "Received " + displayAmount(receipt.received, receipt.decimals) + " " + receipt.label
           : "Received amount unavailable here. Check the transaction."}</span>
         {receipt.signature && <a href={"https://explorer.solana.com/tx/" + receipt.signature} target="_blank" rel="noreferrer">View transaction</a>}
-        {receipt.mint === USDC && <button type="button" className="dash-button dash-primary" onClick={onCashOut}>Cash out to naira</button>}
+        {wallet && receipt.mint === USDC && <button type="button" className="dash-button dash-primary" onClick={onCashOut}>Cash out to naira</button>}
       </div>}
       {alerts.length > 0 && <div className="dash-trigger-alerts" role="log" aria-label="Triggered price alerts">
         {alerts.map(alert => <div className="dash-alert" key={alert.id}>
@@ -539,7 +631,7 @@ function Holdings({ address, label, wallet, onCashOut, showWorkspace }: { addres
                       <div className="dash-row-actions">
                         <button type="button" className="dash-button dash-small dash-trigger-action" aria-expanded={editing}
                           aria-label={(rule ? "Edit trigger for " : "Set trigger for ") + symbol}
-                          disabled={saving} onClick={() => { setTriggerError(""); setEditor(editing ? null : editTrigger(item.id, item.mint, rule)); }}>
+                          disabled={saving || (!wallet && !demo)} onClick={() => { setTriggerError(""); setEditor(editing ? null : editTrigger(item.id, item.mint, rule)); }}>
                           <BellRing size={14} aria-hidden /> {rule ? "Edit trigger" : "Set trigger"}
                         </button>
                         {rule && <button type="button" className="dash-button dash-small dash-remove-action"

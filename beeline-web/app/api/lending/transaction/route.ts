@@ -1,3 +1,4 @@
+import { isBeelineRequest } from "@/lib/request-origin";
 import { getTransactionDecoder } from "@solana/kit";
 import { isAddress, USDC } from "@/lib/market";
 import { calculateLtv, lendingVaultId, oracleFresh, readLoans, readVault } from "@/lib/lending";
@@ -6,8 +7,7 @@ const reply = (body: unknown, status = 200) => Response.json(body, { status, hea
 const uint = (value: unknown): value is string => typeof value === "string" && /^\d{1,20}$/.test(value) && BigInt(value) <= 18446744073709551615n;
 
 export async function POST(request: Request) {
-  const host = request.headers.get("host"), origin = request.headers.get("origin");
-  if (!host || !origin || !["http://" + host, "https://" + host].includes(origin)) return reply({ error: "Invalid request origin." }, 403);
+  if (!isBeelineRequest(request)) return reply({ error: "Invalid request origin." }, 403);
   let data;
   try {
     const input = await request.text();

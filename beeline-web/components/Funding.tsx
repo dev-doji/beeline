@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ArrowRight } from "lucide-react";
 import { displayAmount, USDC } from "@/lib/market";
 
@@ -10,6 +10,14 @@ type Payment = { reference: string; status: string; fiat: number; usdc: number; 
   amount: number; expires: number; bankName?: string; accountName?: string; accountNumber?: string; address?: string;
 } };
 const localKey = "beeline-switch-active";
+const terminalStates = ["COMPLETED", "FAILED", "EXPIRED", "REFUNDED", "CANCELLED"];
+
+export function hasPendingOnRamp(wallet: string) {
+  try {
+    const item = JSON.parse(localStorage.getItem(localKey + ":" + wallet) || "null");
+    return item?.direction === "onramp" && item?.sent === true;
+  } catch { return false; }
+}
 const amountText = (amount: number) => new Intl.NumberFormat(undefined, { maximumFractionDigits: 6 }).format(amount);
 
 async function request<T>(payload: unknown) {
@@ -23,7 +31,9 @@ async function request<T>(payload: unknown) {
   return data as T;
 }
 
-export function Funding({ wallet, initialDirection = "onramp" }: { wallet: string; initialDirection?: Direction }) {
+export function Funding({ wallet, initialDirection = "onramp", onSent, onDepositUpdate }: {
+  wallet: string; initialDirection?: Direction; onSent: () => void; onDepositUpdate: (status: string) => void;
+}) {
   const [direction, setDirection] = useState<Direction>(initialDirection);
   const [amount, setAmount] = useState(initialDirection === "onramp" ? "2000" : "");
   const [quote, setQuote] = useState<Quote>();
@@ -37,6 +47,9 @@ export function Funding({ wallet, initialDirection = "onramp" }: { wallet: strin
   const [now, setNow] = useState(Date.now());
   const [phase, setPhase] = useState("");
   const [error, setError] = useState("");
+  const [sent, setSent] = useState(false);
+  const lastNotified = useRef("");
+  const lastInitialDirection = useRef(initialDirection);
 
   useEffect(() => {
     try {
@@ -44,6 +57,7 @@ export function Funding({ wallet, initialDirection = "onramp" }: { wallet: strin
       if (saved && typeof saved.id === "string" && ["onramp", "offramp"].includes(saved.direction)) {
         setDirection(saved.direction);
         setSessionId(saved.id);
+        setSent(saved.sent === true);
         setReference(typeof saved.reference === "string" ? saved.reference : "");
       }
     } catch { /* Funding is available for this session. */ }
@@ -52,7 +66,18 @@ export function Funding({ wallet, initialDirection = "onramp" }: { wallet: strin
   }, [wallet]);
 
   useEffect(() => {
-    if (!sessionId) return;
+    if (lastInitialDirection.current === initialDirection) return;
+    lastInitialDirection.current = initialDirection;
+    if (!sessionId) {
+      setDirection(initialDirection);
+      setAmount(initialDirection === "onramp" ? "2000" : "");
+    }
+  }, [initialDirection, sessionId]);
+
+  const paymentStatus = payment?.status || "";
+  const terminal = terminalStates.includes(paymentStatus);
+  useEffect(() => {
+    if (!sessionId || terminal) return;
     let stopped = false;
     let working = false;
     async function update() {
@@ -67,8 +92,27 @@ export function Funding({ wallet, initialDirection = "onramp" }: { wallet: strin
     }
     void update();
     const timer = window.setInterval(update, 15_000);
-    return () => { stopped = true; window.clearInterval(timer); };
-  }, [sessionId]);
+    document.addEventListener("visibilitychange", update);
+    return () => {
+      stopped = true;
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", update);
+    };
+  }, [sessionId, terminal]);
+
+  useEffect(() => {
+    if (!sent || !terminal || direction !== "onramp" || lastNotified.current === sessionId) return;
+    lastNotified.current = sessionId;
+    onDepositUpdate(paymentStatus);
+  }, [direction, onDepositUpdate, paymentStatus, sent, sessionId, terminal]);
+
+  function markSent() {
+    setSent(true);
+    try {
+      localStorage.setItem(localKey + ":" + wallet, JSON.stringify({ id: sessionId, reference, direction, sent: true }));
+    } catch { /* Keep checking while this dashboard is open. */ }
+    onSent();
+  }
 
   function remember(id: string, ref: string) {
     setReference(ref);
@@ -77,7 +121,7 @@ export function Funding({ wallet, initialDirection = "onramp" }: { wallet: strin
   }
 
   function reset() {
-    setSessionId(""); setPayment(undefined); setReference(""); setQuote(undefined); setConfirmed(false); setError("");
+    setSessionId(""); setSent(false); setPayment(undefined); setReference(""); setQuote(undefined); setConfirmed(false); setError("");
     setName(""); setBankCode(""); setBankAccount("");
     try { localStorage.removeItem(localKey + ":" + wallet); } catch { /* Keep the current view usable. */ }
   }
@@ -107,7 +151,6 @@ export function Funding({ wallet, initialDirection = "onramp" }: { wallet: strin
     } finally { setPhase(""); }
   }
 
-  const terminal = payment && ["COMPLETED", "FAILED", "EXPIRED", "REFUNDED", "CANCELLED"].includes(payment.status);
   const instructions = payment?.instructions && payment.instructions.expires > now ? payment.instructions : null;
   const stale = quote && quote.expires <= now;
 
@@ -148,7 +191,7 @@ export function Funding({ wallet, initialDirection = "onramp" }: { wallet: strin
         <h2>{payment?.status === "AWAITING_DEPOSIT" ? "Awaiting your transfer" : payment?.status?.replaceAll("_", " ") || "Checking payment session"}</h2>
         <p className="dash-address">Reference · {reference || "Pending"}</p>
         {payment && <p>Payment {amountText(payment.fiat)} NGN · {amountText(payment.usdc)} USDC on Solana</p>}
-        {instructions?.accountNumber && <>
+        {!sent && instructions?.accountNumber && <>
           <p>From your bank app, transfer exactly <strong>{amountText(instructions.amount)} NGN</strong> once before {new Date(instructions.expires).toLocaleTimeString()}.</p>
           <p>{instructions.bankName} · {instructions.accountName}</p>
           <p className="dash-address"><strong>{instructions.accountNumber}</strong></p>
@@ -158,7 +201,10 @@ export function Funding({ wallet, initialDirection = "onramp" }: { wallet: strin
           <p className="dash-address">Deposit address · <strong>{instructions.address}</strong></p>
           <p className="dash-address">USDC mint · {USDC}</p>
         </>}
-        {payment?.status === "AWAITING_DEPOSIT" && !instructions && <p>Payment instructions expired or could not be verified. Check for an updated status before sending anything.</p>}
+        {payment?.status === "AWAITING_DEPOSIT" && !sent && !instructions && <p>Payment instructions expired or could not be verified. Check for an updated status before sending anything.</p>}
+        {direction === "onramp" && paymentStatus === "AWAITING_DEPOSIT" && instructions?.accountNumber && !sent &&
+          <button type="button" className="dash-button dash-primary" onClick={markSent}>I’ve sent the money</button>}
+        {direction === "onramp" && sent && !terminal && <p>Transfer reported. Waiting for OnSwitch confirmation.</p>}
         {terminal && <button type="button" className="dash-button dash-small" onClick={reset}>New quote</button>}
       </div>}
       {error && <p className="dash-error" role="alert">{error}</p>}

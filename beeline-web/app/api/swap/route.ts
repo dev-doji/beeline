@@ -1,3 +1,4 @@
+import { isBeelineRequest } from "@/lib/request-origin";
 import { getBase58Decoder, getBase58Encoder, getTransactionDecoder } from "@solana/kit";
 import { createHash, randomBytes, verify } from "node:crypto";
 import { alertDb, row, run } from "@/lib/alert-db";
@@ -11,9 +12,7 @@ const digest = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest(
 const signatureShape = (sig: unknown): sig is string => typeof sig === "string" && /^[1-9A-HJ-NP-Za-km-z]{64,88}$/.test(sig);
 
 export async function POST(request: Request) {
-  const host = request.headers.get("host");
-  const origin = request.headers.get("origin");
-  if (!host || !origin || !["http://" + host, "https://" + host].includes(origin)) return reply({ error: "Invalid request origin." }, 403);
+  if (!isBeelineRequest(request)) return reply({ error: "Invalid request origin." }, 403);
   const key = process.env.JUPITER_API_KEY;
   if (!key) return reply({ error: "Jupiter swaps are not configured." }, 503);
   let body;
