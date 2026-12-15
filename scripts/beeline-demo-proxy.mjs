@@ -5,6 +5,10 @@ export default {
   async fetch(request) {
     const url = new URL(request.url);
     if (!hosts.has(url.hostname)) return new Response("Unknown host", { status: 404 });
+    if (url.protocol === "http:") {
+      url.protocol = "https:";
+      return Response.redirect(url.href, 308);
+    }
     const headers = new Headers(request.headers);
     const suppliedOrigin = headers.get("origin");
     if (suppliedOrigin && suppliedOrigin !== url.origin) {
