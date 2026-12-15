@@ -7,8 +7,6 @@ services:
     buildCommand: pnpm install --frozen-lockfile --prod=false && pnpm build
     startCommand: node scripts/serve.mjs
     healthCheckPath: /app
-    domains:
-      - demo.usebeeline.xyz
     envVars:
       - key: NODE_VERSION
         value: 24.13.0
