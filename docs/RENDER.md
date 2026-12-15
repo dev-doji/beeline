@@ -2,6 +2,8 @@
 
 The root `render.yaml` provisions the Devnet demo. It reads real Devnet SOL balances for a pasted public address and evaluates alerts with CoinGecko's explicitly labeled mainnet SOL reference price. Mainnet trade, quote, lending, and funding APIs are disabled in this demo. Exit simulation uses CoinGecko reference prices and never changes the Devnet wallet balance. Render Free can sleep and discards the local alert database after a restart or deploy.
 
+For a short live swap test on Render Free, select `render-mainnet-free.yaml` as the Blueprint path. This service runs real wallet-approved Jupiter swaps on Solana Mainnet. Render may sleep and erase saved alerts when it restarts. Funding sessions are disabled on this preview.
+
 The separate `render-mainnet.yaml` provisions the Mainnet app on Render Starter with a 1 GB persistent disk. Select this file as the Blueprint path. The Next.js server and alert worker share the disk and both restart if either process exits. Both builds use Node 24 and the `beeline-web` project root.
 
 Enter provider keys in Render's environment settings. Locally, keep them in the ignored `beeline-web/.env.local`. The Devnet service only needs `COINGECKO_API_KEY` and the matching `COINGECKO_PLAN`. Set `SOLANA_DEVNET_RPC_URL` if a private Devnet RPC is needed. Configure `SWITCH_MODE=live` and `SWITCH_ENABLE_SESSIONS=true` on Mainnet when the production OnSwitch account is ready for live payment instructions.

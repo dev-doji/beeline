@@ -1,0 +1,26 @@
+services:
+  - type: web
+    name: beeline-mainnet-test
+    runtime: node
+    plan: free
+    rootDir: beeline-web
+    buildCommand: pnpm install --frozen-lockfile --prod=false && pnpm build
+    startCommand: node scripts/serve.mjs
+    healthCheckPath: /app
+    envVars:
+      - key: NODE_VERSION
+        value: 24.13.0
+      - key: PNPM_VERSION
+        value: 9.15.9
+      - key: NEXT_PUBLIC_BEELINE_DEVNET
+        value: "false"
+      - key: SWITCH_ENABLE_SESSIONS
+        value: "false"
+      - key: COINGECKO_API_KEY
+        sync: false
+      - key: COINGECKO_PLAN
+        sync: false
+      - key: JUPITER_API_KEY
+        sync: false
+      - key: SOLANA_RPC_URL
+        sync: false
