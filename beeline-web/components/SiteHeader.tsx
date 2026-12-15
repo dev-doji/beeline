@@ -1,0 +1,36 @@
+"use client";
+
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { ArrowRight } from "lucide-react";
+import { BeeMark } from "@/components/BeeMark";
+const REPO_URL = "https://github.com/dev-doji/beeline-relay";
+
+/** Pill navigation for the website. The app pages have their own sidebar, so they hide this. */
+export function SiteHeader() {
+  const path = usePathname();
+  if (["/playground", "/monitor", "/vendor", "/pay", "/receipt", "/attacks", "/chat"].some((p) => path?.startsWith(p))) return null;
+  return (
+    <header className="lp-wrap pnav-shell">
+      <div className="pnav">
+        <Link href="/" className="pnav-logo" aria-label="Beeline home">
+          <BeeMark size={26} onDark />
+        </Link>
+        <span className="pnav-name">Beeline</span>
+        <span className="pnav-line" aria-hidden>
+          <i /><i /><i /><i /><i />
+        </span>
+        <nav className="pnav-links" aria-label="Main">
+          <Link href="/#features">Features</Link>
+          <Link href="/#how">How it works</Link>
+          <a href={REPO_URL} target="_blank" rel="noreferrer">
+            GitHub
+          </a>
+        </nav>
+        <Link href="/app" className="pbtn dark small pnav-cta">
+          Open app <ArrowRight size={15} aria-hidden />
+        </Link>
+      </div>
+    </header>
+  );
+}
