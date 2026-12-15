@@ -1,0 +1,15 @@
+# Beeline hosting and Devnet demo
+
+The root `render.yaml` provisions the Devnet demo. It reads real Devnet SOL balances for a pasted public address and evaluates alerts with CoinGecko's explicitly labeled mainnet SOL reference price. Mainnet trade, quote, lending, and funding APIs are disabled in this demo. Render Free can sleep and discards the local alert database after a restart or deploy.
+
+The separate `render-mainnet.yaml` provisions the Mainnet app on Render Starter with a 1 GB persistent disk. Select this file as the Blueprint path. The Next.js server and alert worker share the disk and both restart if either process exits. Both builds use Node 24 and the `beeline-web` project root.
+
+Enter provider keys in Render's environment settings. Locally, keep them in the ignored `beeline-web/.env.local`. The Devnet service only needs `COINGECKO_API_KEY` and the matching `COINGECKO_PLAN`. Set `SOLANA_DEVNET_RPC_URL` if a private Devnet RPC is needed. Configure `SWITCH_MODE=live` and `SWITCH_ENABLE_SESSIONS=true` on Mainnet when the production OnSwitch account is ready for live payment instructions.
+
+## Record the demo
+
+1. Open the Devnet app and paste the public Solana wallet address holding test SOL. Show the balance and the Devnet label.
+2. Open SOL and select **Set trigger**. Pick an above-price target slightly below the displayed reference price to make the test condition true immediately.
+3. Show the alert feed after the next successful worker check. Say that the wallet balance comes from Devnet and the alert uses CoinGecko's SOL market reference. This walkthrough ends at the alert and uses no real funds.
+
+For the public links, verify the initial Render URLs first. Add `app.usebeeline.xyz` to the Mainnet service and optionally `demo.usebeeline.xyz` to Devnet. Configure each hostname in Cloudflare with the target Render provides. Wait for Render to verify the hostname and issue TLS before testing the public link. Keep the existing root landing site online during cutover.

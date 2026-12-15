@@ -1,12 +1,16 @@
 import { isAddress, SOL, USDC, type Holding } from "@/lib/market";
 
+const demo = process.env.NEXT_PUBLIC_BEELINE_DEVNET === "true";
+
 const programs = [
   "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
   "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb",
 ];
 
 async function rpc(method: string, params: unknown[]) {
-  const response = await fetch(process.env.SOLANA_RPC_URL || "https://api.mainnet-beta.solana.com", {
+  const response = await fetch(demo
+    ? process.env.SOLANA_DEVNET_RPC_URL || "https://api.devnet.solana.com"
+    : process.env.SOLANA_RPC_URL || "https://api.mainnet-beta.solana.com", {
     method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
     signal: AbortSignal.timeout(8500), cache: "no-store",
@@ -23,7 +27,7 @@ export async function GET(request: Request) {
   try {
     const [balance, ...accounts] = await Promise.all([
       rpc("getBalance", [address, { commitment: "confirmed" }]),
-      ...programs.map(programId => rpc("getTokenAccountsByOwner", [address, { programId }, { encoding: "jsonParsed", commitment: "confirmed" }])),
+      ...(!demo ? programs : []).map(programId => rpc("getTokenAccountsByOwner", [address, { programId }, { encoding: "jsonParsed", commitment: "confirmed" }])),
     ]);
     const holdings = new Map<string, Holding>();
     if (!Number.isSafeInteger(balance) || balance < 0) throw new Error("Invalid balance");

@@ -35,7 +35,7 @@ const status = [
 ];
 
 export default async function Home() {
-  if ((await headers()).get("host")?.split(":")[0] === "app.usebeeline.xyz") return <Dashboard />;
+  if (process.env.NEXT_PUBLIC_BEELINE_DEVNET === "true" || (await headers()).get("host")?.split(":")[0] === "app.usebeeline.xyz") return <Dashboard />;
   return (
     <>
     <SiteHeader />

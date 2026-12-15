@@ -21,12 +21,15 @@ const nairaPrice = new Intl.NumberFormat("en-NG", { style: "currency", currency:
 
 type SwapAsset = Pick<Holding, "mint" | "label" | "decimals">;
 
+const demo = process.env.NEXT_PUBLIC_BEELINE_DEVNET === "true";
+const walletChain = demo ? "solana:devnet" : "solana:mainnet";
+
 function isSolanaWallet(wallet: Wallet) {
-  return wallet.chains.includes("solana:mainnet") && "standard:connect" in wallet.features;
+  return wallet.chains.includes(walletChain) && "standard:connect" in wallet.features;
 }
 
 function walletAddress(accounts: Accounts) {
-  return accounts.find(account => account.chains.includes("solana:mainnet"))?.address || "";
+  return accounts.find(account => account.chains.includes(walletChain))?.address || "";
 }
 
 async function getData<T>(url: string, signal?: AbortSignal): Promise<T> {
@@ -46,7 +49,7 @@ export function Dashboard() {
   const [address, setAddress] = useState("");
   const [cashOut, setCashOut] = useState(false);
   const [view, setView] = useState<"holdings" | "loans" | "funding">("holdings");
-  useEffect(() => { const section = new URLSearchParams(location.search).get("view"); if (section === "loans" || section === "funding") setView(section); }, []);
+  useEffect(() => { const section = new URLSearchParams(location.search).get("view"); if (!demo && (section === "loans" || section === "funding")) setView(section); }, []);
   const [input, setInput] = useState("");
   useEffect(() => {
     const query = new URLSearchParams(location.search);
@@ -99,7 +102,7 @@ export function Dashboard() {
     try {
       const feature = wallet.features["standard:connect"] as { connect: () => Promise<{ accounts: Accounts }> };
       const next = walletAddress((await feature.connect()).accounts);
-      if (!next) throw new Error("Select a Solana mainnet account in your wallet.");
+      if (!next) throw new Error(demo ? "Select a Solana Devnet account or paste its public address." : "Select a Solana mainnet account in your wallet.");
       walletPicker.current?.close();
       setActiveWallet(wallet);
       setAddress(next);
@@ -179,10 +182,11 @@ export function Dashboard() {
           {error && <p className="dash-error" role="alert">{error}</p>}
         </section>
       ) : <>
+        {demo && <p className="dash-alert">Devnet demo · Test SOL balances use CoinGecko’s mainnet SOL reference price. Trades, loans and transfers are disabled here.</p>}
         <nav className="dash-workspace-tabs" aria-label="Beeline workspace">
           <button type="button" className="dash-button dash-small" aria-pressed={view === "holdings"} onClick={() => setView("holdings")}>Holdings</button>
-          <button type="button" className="dash-button dash-small" aria-pressed={view === "loans"} onClick={() => setView("loans")}>Loans</button>
-          <button type="button" className="dash-button dash-small" aria-pressed={view === "funding"} onClick={() => { setCashOut(false); setView("funding"); }}>Funding</button>
+          {!demo && <><button type="button" className="dash-button dash-small" aria-pressed={view === "loans"} onClick={() => setView("loans")}>Loans</button>
+          <button type="button" className="dash-button dash-small" aria-pressed={view === "funding"} onClick={() => { setCashOut(false); setView("funding"); }}>Funding</button></>}
         </nav>
         <Holdings showWorkspace={view === "holdings"} key={address} address={address} wallet={activeWallet} label={activeWallet?.name || "Public address"} onCashOut={() => { setCashOut(true); setView("funding"); }} />
         {view === "loans" && <LoanMonitor key={address} address={address} wallet={activeWallet} />}
@@ -406,7 +410,7 @@ function Holdings({ address, label, wallet, onCashOut, showWorkspace }: { addres
     handledAlert.current = id;
     setHidden(list => list.filter(value => value !== item.id));
     setSelected(item.id);
-    setJump({ id: item.id, section: "exit" });
+    setJump({ id: item.id, section: demo ? "asset" : "exit" });
     setSellReview({ id: item.id, alert, revision: id });
   }, [address, holdings, settings]);
 
@@ -431,7 +435,7 @@ function Holdings({ address, label, wallet, onCashOut, showWorkspace }: { addres
     <>
     <section className="dash-wallet-balance" aria-labelledby="wallet-balance-heading" aria-busy={loading}>
       <div>
-        <p>{wallet ? label + " connected" : "Viewing public address"} · Solana Mainnet</p>
+        <p>{wallet ? label + " connected" : "Viewing public address"} · {demo ? "Solana Devnet" : "Solana Mainnet"}</p>
         <p className="dash-address" title={address}>{address.slice(0, 6)}…{address.slice(-6)}</p>
       </div>
       <div className="dash-balance-values">
@@ -470,7 +474,7 @@ function Holdings({ address, label, wallet, onCashOut, showWorkspace }: { addres
           <span><strong>{alert.message}</strong> <time>{new Date(alert.observed_at).toLocaleString()}</time></span>
           {holdings.some(item => item.mint === alert.mint) ? <div className="dash-alert-actions">
             <button className="dash-button dash-small" onClick={() => openAlertAsset(alert.mint, "asset")}>View asset</button>
-            <button className="dash-button dash-small dash-primary" onClick={() => openAlertAsset(alert.mint, "exit", alert)}>Review sale</button>
+            {!demo && <button className="dash-button dash-small dash-primary" onClick={() => openAlertAsset(alert.mint, "exit", alert)}>Review sale</button>}
           </div> : !loading && <span>Asset no longer in current holdings.</span>}
         </div>)}
       </div>}
@@ -706,7 +710,7 @@ function Position({ holding, destinations, assetLabel, address, wallet, onSwap, 
       <PriceChart mint={holding.mint} pool={market?.chartPool?.address} poolName={market?.chartPool?.name} symbol={symbol}
         problem={marketError || (market && !market.chartPool ? "No CoinGecko pool is available for this asset." : "")} />
       </div>
-      <section id="asset-exit" tabIndex={-1} className="dash-card dash-preview" aria-label="Preview an exit">
+      {!demo && <section id="asset-exit" tabIndex={-1} className="dash-card dash-preview" aria-label="Preview an exit">
         <div className="dash-preview-heading">
           <div>
             <h2>Review sale</h2>
@@ -774,7 +778,7 @@ function Position({ holding, destinations, assetLabel, address, wallet, onSwap, 
           wallet={wallet} address={address} inputMint={holding.mint} outputMint={destination.mint} amount={quotedAmount}
           inputLabel={symbol} inputDecimals={holding.decimals} outputLabel={destination.label} outputDecimals={destination.decimals}
           setBusy={setSwapBusy} onConfirmed={result => onSwap({ ...destination, ...result })} />}
-      </section>
+      </section>}
       <details className="dash-disclosure dash-support">
         <summary><Droplets size={18} aria-hidden /> Market and liquidity <ChevronDown size={16} aria-hidden /></summary>
         {marketError && <p role="status">{marketError} You can still get a Jupiter quote.</p>}

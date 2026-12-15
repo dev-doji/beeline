@@ -1,0 +1,32 @@
+services:
+  - type: web
+    name: beeline-mainnet
+    runtime: node
+    plan: starter
+    rootDir: beeline-web
+    buildCommand: pnpm install --frozen-lockfile --prod=false && pnpm build
+    startCommand: node scripts/serve.mjs
+    healthCheckPath: /app
+    disk:
+      name: beeline-data
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: NODE_VERSION
+        value: 24.13.0
+      - key: PNPM_VERSION
+        value: 9.15.9
+      - key: ALERT_DB_PATH
+        value: /var/data/beeline.sqlite
+      - key: BEELINE_PUBLIC_URL
+        value: https://app.usebeeline.xyz
+      - key: COINGECKO_API_KEY
+        sync: false
+      - key: COINGECKO_PLAN
+        sync: false
+      - key: JUPITER_API_KEY
+        sync: false
+      - key: SOLANA_RPC_URL
+        sync: false
+      - key: SWITCH_API_KEY
+        sync: false
